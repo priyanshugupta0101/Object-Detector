@@ -86,7 +86,17 @@ app.post('/api/detect', async (req: Request, res: Response) => {
       return;
     }
 
+    if (image.length > 8_000_000) {
+      res.status(413).json({ error: 'Image frame is too large.' });
+      return;
+    }
+
     const base64Data = image.includes(',') ? image.split(',')[1] : image;
+    if (!base64Data || !/^[A-Za-z0-9+/=\s]+$/.test(base64Data)) {
+      res.status(400).json({ error: 'Invalid image encoding.' });
+      return;
+    }
+
     const validMime =
       mimeType && /^image\/(jpeg|jpg|png|webp)$/i.test(mimeType)
         ? mimeType.toLowerCase() === 'image/jpg'
@@ -238,7 +248,7 @@ Return tight bounding boxes using normalized 0-1000 coordinates [ymin, xmin, yma
 
     res.json({ detections });
   } catch (err: unknown) {
-    const rawMessage = err instanceof Error ? err.message : 'Object detection request failed.';
+    const rawMessage = err instanceof Error ? err.message : 'Unknown error';
     const statusFromErr =
       typeof err === 'object' && err !== null && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
         ? (err as { status: number }).status
@@ -252,10 +262,10 @@ Return tight bounding boxes using normalized 0-1000 coordinates [ymin, xmin, yma
 
     const httpStatus = isRateLimit ? 429 : statusFromErr && statusFromErr >= 400 && statusFromErr < 600 ? statusFromErr : 500;
     const clientMessage = isRateLimit
-      ? 'Daily free-tier scan limit reached. You can still run unlimited detection locally with python detect.py, or add a higher-tier key in Settings > Secrets.'
-      : rawMessage;
+      ? 'Free-tier scan limit reached. Face, Hand & Finger tracking stays live, and python detect.py runs locally with no limit.'
+      : 'Object detection is temporarily unavailable. Please try again.';
 
-    console.error('[/api/detect error]', rawMessage);
+    console.error('[/api/detect error]', httpStatus);
     res.status(httpStatus).json({ error: clientMessage, rateLimited: isRateLimit });
   }
 });

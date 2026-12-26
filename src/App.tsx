@@ -121,11 +121,11 @@ function drawLabelAndBox(
   ctx.fillText(text, bannerX + padX, bannerY + bannerH / 2 + 0.5);
 }
 
-/** Tiny 32x18 grayscale fingerprint to detect scene/object changes before scanning. */
+/** Tiny 40x22 grayscale fingerprint to detect even small handheld items (like a pen). */
 function sampleMotionBuffer(video: HTMLVideoElement, canvas: HTMLCanvasElement): Uint8Array | null {
   if (!video.videoWidth || !video.videoHeight || video.readyState < 2) return null;
-  const w = 32;
-  const h = 18;
+  const w = 40;
+  const h = 22;
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;
@@ -142,13 +142,14 @@ function sampleMotionBuffer(video: HTMLVideoElement, canvas: HTMLCanvasElement):
   return gray;
 }
 
-function meanDiff(a: Uint8Array | null, b: Uint8Array | null): number {
-  if (!a || !b || a.length !== b.length) return 255;
-  let sum = 0;
+/** Returns the fraction [0..1] of cells that changed noticeably (catches thin pens and cards). */
+function changedCellRatio(a: Uint8Array | null, b: Uint8Array | null): number {
+  if (!a || !b || a.length !== b.length) return 1;
+  let changed = 0;
   for (let i = 0; i < a.length; i++) {
-    sum += Math.abs(a[i] - b[i]);
+    if (Math.abs(a[i] - b[i]) > 16) changed++;
   }
-  return sum / a.length;
+  return changed / a.length;
 }
 
 export default function App() {
@@ -374,12 +375,13 @@ export default function App() {
         motionCanvasRef.current = document.createElement('canvas');
       }
       const currentGray = sampleMotionBuffer(video, motionCanvasRef.current);
-      const diff = meanDiff(lastScannedGrayRef.current, currentGray);
+      const changedRatio = changedCellRatio(lastScannedGrayRef.current, currentGray);
       const elapsed = Date.now() - lastScanAt;
 
-      // Only call /api/detect when the scene changed meaningfully (or first frame / every 9s)
-      if (lastScannedGrayRef.current && diff < 6.0 && elapsed < 9000) {
-        scheduleNext(600);
+      // Trigger immediately when >= 3.5% of the frame changes (catches pens, books, Uno cards),
+      // or periodically every 4.5s as a safety refresh.
+      if (lastScannedGrayRef.current && changedRatio < 0.035 && elapsed < 4500) {
+        scheduleNext(180);
         return;
       }
 
@@ -387,13 +389,13 @@ export default function App() {
         captureCanvasRef.current = document.createElement('canvas');
       }
       const cap = captureCanvasRef.current;
-      const maxEdge = 512;
+      const maxEdge = 448;
       const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
       cap.width = Math.round(video.videoWidth * scale);
       cap.height = Math.round(video.videoHeight * scale);
       const ctx = cap.getContext('2d');
       if (!ctx) {
-        scheduleNext(1000);
+        scheduleNext(400);
         return;
       }
       ctx.drawImage(video, 0, 0, cap.width, cap.height);
@@ -410,7 +412,7 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
           body: JSON.stringify({
-            image: cap.toDataURL('image/jpeg', 0.72),
+            image: cap.toDataURL('image/jpeg', 0.65),
             mimeType: 'image/jpeg',
             detectFaces: !localFlagsRef.current.faceReady,
             detectPeople: true,
@@ -427,7 +429,7 @@ export default function App() {
           setRateNotice(
             'Object scan rate limit hit — Face, Hand & Finger tracking stays live. For unlimited object FPS, run python detect.py locally.'
           );
-          scheduleNext(30000);
+          scheduleNext(20000);
           return;
         }
 
@@ -448,14 +450,12 @@ export default function App() {
           );
 
           // Automatically swap to the newly detected objects (no Cancel/Clear click needed)
-          objectTracksRef.current = objects.map((det) => ({
-            ...det,
-            targetXmin: det.xmin,
-            targetYmin: det.ymin,
-            targetXmax: det.xmax,
-            targetYmax: det.ymax,
-            lastSeen: now,
-          }));
+          objectTracksRef.current = mergeSmoothed(
+            objectTracksRef.current,
+            objects,
+            now,
+            objects.length > 0 ? 1500 : 400
+          );
         }
       } catch {
         // Keep local Face, Hand & Finger tracking running smoothly
@@ -465,10 +465,10 @@ export default function App() {
         }
       }
 
-      scheduleNext(2600);
+      scheduleNext(700);
     };
 
-    scheduleNext(350);
+    scheduleNext(150);
 
     return () => {
       if (timer !== null) window.clearTimeout(timer);
