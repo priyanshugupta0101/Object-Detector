@@ -1,0 +1,6 @@
+{
+  "name": "BoxSight",
+  "description": "Real-time camera object and human face detector with bounding boxes, open-vocabulary scanning, and a ready-to-push Python OpenCV & YOLO-World GitHub project.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
